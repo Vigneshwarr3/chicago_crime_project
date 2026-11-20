@@ -1,0 +1,86 @@
+# Runs the backend API + MLflow tracking server — Postgres and MinIO are
+# the real, already-running postgres_db/minio containers (see
+# /docker/postgres-docker.yaml and /docker/minio-docker.yaml), reached over
+# the existing external data-infra-network by container name, not new
+# database/storage containers here. MLflow's backend store is a dedicated
+# "mlflow" database on that same postgres_db server (already created), and
+# its artifact store is a dedicated "mlflow" bucket in that same MinIO
+# (already created) — same pattern docker/vault/templates/mlflow.env.ctmpl
+# already anticipated.
+#
+# Before first run: cp .env.example .env and fill in PG_PASSWORD / MinIO keys
+# (same values the Airflow DAGs already use).
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # Explicit stable tag (rather than compose's default project-name-based
+    # tag) — predict_daily_dag.py's DockerOperator references this exact
+    # name to run the same image as a one-off container.
+    image: chicago-crime-backend:latest
+    container_name: chicago_crime_backend
+    env_file:
+      - .env
+    environment:
+      # Override the host-oriented defaults from .env: inside this Docker
+      # network, Postgres/MinIO are reachable by container name, not
+      # localhost/Tailscale IP.
+      PG_HOST: postgres_db
+      PG_PORT: "5432"
+      MINIO_ENDPOINT: http://minio:9000
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    ports:
+      - "8000:8000"
+    networks:
+      - data-infra-network
+    restart: unless-stopped
+    depends_on:
+      - mlflow
+
+  # Public face of the app: nginx serving the built React bundle, and
+  # proxying /api to the backend above so the browser only ever talks to one
+  # origin (no CORS, no exposed backend port needed for public traffic).
+  # Reached from the internet at chicagocrimeproject.vigneshwarr.com via the
+  # existing cloudflared tunnel -> localhost:9534 (see frontend/nginx.conf and
+  # the deployment notes in CLAUDE.md).
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    image: chicago-crime-frontend:latest
+    container_name: chicago_crime_frontend
+    ports:
+      # Host-local only. The tunnel connects to it from this machine; nothing
+      # is published to the public internet except through the tunnel.
+      - "127.0.0.1:9534:80"
+    networks:
+      - data-infra-network
+    restart: unless-stopped
+    depends_on:
+      - backend
+
+  mlflow:
+    build:
+      context: ./mlflow
+    container_name: chicago_crime_mlflow
+    env_file:
+      - .env
+    environment:
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_SECRET_KEY}
+      PG_USER: ${PG_USER}
+      PG_PASSWORD: ${PG_PASSWORD}
+    # entrypoint.sh builds the actual mlflow server command — PG_PASSWORD
+    # needs URL-encoding before it can go in a connection string (see that
+    # script), which plain docker-compose variable substitution can't do.
+    ports:
+      - "5000:5000"
+    networks:
+      - data-infra-network
+    restart: unless-stopped
+
+networks:
+  data-infra-network:
+    external: true

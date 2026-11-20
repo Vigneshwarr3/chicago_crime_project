@@ -35,7 +35,14 @@ ENV/
 
 # Environmental variables / Secrets (Never commit credentials)
 .env
+.env.local
 .secrets
+
+# Node / frontend
+node_modules/
+frontend/dist/
+frontend/.next/
+*.tsbuildinfo
 
 # Unit test / coverage reports
 htmlcov/
@@ -61,3 +68,6 @@ pytestdebug.log
 *.swo
 .DS_Store
 Thumbs.db
+
+# Personal learning notes (not for the repo)
+to be learned.md
