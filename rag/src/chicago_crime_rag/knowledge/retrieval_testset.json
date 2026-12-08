@@ -1,0 +1,268 @@
+[
+ {
+  "q": "how much crime is there around Wrigleyville",
+  "label": "AreaProfile",
+  "expect": [
+   "community_area:6"
+  ],
+  "place": "Wrigleyville"
+ },
+ {
+  "q": "is pilsen a dangerous neighborhood",
+  "label": "AreaProfile",
+  "expect": [
+   "community_area:31"
+  ],
+  "place": "pilsen"
+ },
+ {
+  "q": "Little Village shootings",
+  "label": "AreaProfile",
+  "expect": [
+   "community_area:30"
+  ],
+  "place": "Little Village"
+ },
+ {
+  "q": "crime near the University of Chicago campus",
+  "label": "AreaProfile",
+  "expect": [
+   "community_area:41"
+  ],
+  "place": "University of Chicago"
+ },
+ {
+  "q": "Streeterville safety",
+  "label": "AreaProfile",
+  "expect": [
+   "community_area:8"
+  ],
+  "place": "Streeterville"
+ },
+ {
+  "q": "Gold Coast break-ins",
+  "label": "AreaProfile",
+  "expect": [
+   "community_area:8"
+  ],
+  "place": "Gold Coast"
+ },
+ {
+  "q": "what's crime like in Bronzeville",
+  "label": "AreaProfile",
+  "expect": [
+   "community_area:35",
+   "community_area:38",
+   "community_area:36"
+  ],
+  "place": "Bronzeville"
+ },
+ {
+  "q": "Andersonville robberies",
+  "label": "AreaProfile",
+  "expect": [
+   "community_area:77"
+  ],
+  "place": "Andersonville"
+ },
+ {
+  "q": "crime in Ward 1",
+  "label": "AreaProfile",
+  "expect": [
+   "ward:1"
+  ],
+  "place": "Ward 1"
+ },
+ {
+  "q": "the 11th police district Harrison",
+  "label": "AreaProfile",
+  "expect": [
+   "district:11"
+  ],
+  "place": "Harrison"
+ },
+ {
+  "q": "Back of the Yards gang violence",
+  "label": "AreaProfile",
+  "expect": [
+   "community_area:61"
+  ],
+  "place": "Back of the Yards"
+ },
+ {
+  "q": "why are there so many crimes at midnight",
+  "label": "GlossaryEntry",
+  "expect": [
+   "midnight_artifact"
+  ]
+ },
+ {
+  "q": "what does domestic mean in this data",
+  "label": "GlossaryEntry",
+  "expect": [
+   "domestic_flag"
+  ]
+ },
+ {
+  "q": "how up to date is your data",
+  "label": "GlossaryEntry",
+  "expect": [
+   "data_lag"
+  ]
+ },
+ {
+  "q": "do you have numbers from 2010",
+  "label": "GlossaryEntry",
+  "expect": [
+   "graph_window"
+  ]
+ },
+ {
+  "q": "if two people are murdered is that one homicide or two",
+  "label": "GlossaryEntry",
+  "expect": [
+   "homicide_counting"
+  ]
+ },
+ {
+  "q": "what is a police beat",
+  "label": "GlossaryEntry",
+  "expect": [
+   "police_districts_beats"
+  ]
+ },
+ {
+  "q": "are these convictions or just reports",
+  "label": "GlossaryEntry",
+  "expect": [
+   "data_source",
+   "reported_not_actual"
+  ]
+ },
+ {
+  "q": "why is the first day of every month so high",
+  "label": "GlossaryEntry",
+  "expect": [
+   "first_of_month_artifact"
+  ]
+ },
+ {
+  "q": "which neighborhood is the safest per person",
+  "label": "GlossaryEntry",
+  "expect": [
+   "counts_not_rates"
+  ]
+ },
+ {
+  "q": "can you predict crime next week",
+  "label": "GlossaryEntry",
+  "expect": [
+   "forecasts"
+  ]
+ },
+ {
+  "q": "what counts as a property crime",
+  "label": "GlossaryEntry",
+  "expect": [
+   "crime_categories"
+  ]
+ },
+ {
+  "q": "how many robberies were there in Hyde Park in 2022",
+  "label": "ExampleQuery",
+  "expect": [
+   "count_type_area_year"
+  ]
+ },
+ {
+  "q": "what percentage of thefts ended in an arrest",
+  "label": "ExampleQuery",
+  "expect": [
+   "arrest_rate_type"
+  ]
+ },
+ {
+  "q": "burglary trend by month for 2025",
+  "label": "ExampleQuery",
+  "expect": [
+   "monthly_trend_type"
+  ]
+ },
+ {
+  "q": "busiest day of the week for car thefts",
+  "label": "ExampleQuery",
+  "expect": [
+   "day_of_week_type"
+  ]
+ },
+ {
+  "q": "which neighborhoods are next to Logan Square and how do they compare",
+  "label": "ExampleQuery",
+  "expect": [
+   "neighbours_with_counts",
+   "area_vs_neighbours_type"
+  ]
+ },
+ {
+  "q": "crime so far this year compared to last year",
+  "label": "ExampleQuery",
+  "expect": [
+   "year_to_date_comparison"
+  ]
+ },
+ {
+  "q": "worst blocks downtown",
+  "label": "ExampleQuery",
+  "expect": [
+   "top_blocks_area"
+  ]
+ },
+ {
+  "q": "which beats in the Englewood district are busiest",
+  "label": "ExampleQuery",
+  "expect": [
+   "beats_in_district"
+  ]
+ },
+ {
+  "q": "where did car theft go up the most",
+  "label": "ExampleQuery",
+  "expect": [
+   "biggest_increase_by_area"
+  ]
+ },
+ {
+  "q": "what kinds of places do thefts happen in the Loop",
+  "label": "ExampleQuery",
+  "expect": [
+   "location_types_area_type"
+  ]
+ },
+ {
+  "q": "crime in wicker prk",
+  "label": "AreaProfile",
+  "expect": [
+   "community_area:24"
+  ],
+  "place": "wicker prk",
+  "lookup_only": true
+ },
+ {
+  "q": "how safe is Englewod",
+  "label": "AreaProfile",
+  "expect": [
+   "community_area:68"
+  ],
+  "place": "Englewod",
+  "lookup_only": true
+ },
+ {
+  "q": "thefts in lakeview",
+  "label": "AreaProfile",
+  "expect": [
+   "community_area:6"
+  ],
+  "place": "lakeview",
+  "lookup_only": true
+ }
+]

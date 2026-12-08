@@ -60,6 +60,36 @@ services:
     depends_on:
       - backend
 
+  # RAG chatbot service (rag/, DESIGN.md): FastAPI + LangGraph, served to the browser by the
+  # frontend's nginx at /rag-api/ (same origin, no host port). Reads Neo4j only through the
+  # read-only MCP server, Postgres as the read-only ai_agent role, embeddings from the local
+  # TEI container; memory in chicago_crime_chat; traces to Langfuse (observability-network).
+  rag:
+    build:
+      context: ../rag
+      dockerfile: Dockerfile
+    image: chicago-crime-rag:latest
+    container_name: chicago_crime_rag
+    env_file:
+      # Vault-rendered: GROQ_API_KEY, LANGFUSE_*, CHECKPOINT_POSTGRES_URI, AGENT_PG_*,
+      # NEO4J_MCP_URL (+ unused Neo4j/Mistral entries)
+      - ../../docker/vault/rendered/rag.env
+    environment:
+      PG_HOST: postgres_db
+      EMBEDDINGS_URL: http://embeddings:80
+      LANGFUSE_TRACING_ENVIRONMENT: production
+      LANGFUSE_RELEASE: ${RAG_RELEASE:-dev}
+    networks:
+      - data-infra-network
+      - observability-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/rag-api/health', timeout=10).status == 200 else 1)"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 30s
+
   mlflow:
     build:
       context: ./mlflow
@@ -83,4 +113,6 @@ services:
 
 networks:
   data-infra-network:
+    external: true
+  observability-network:
     external: true

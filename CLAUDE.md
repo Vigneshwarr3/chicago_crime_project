@@ -2156,3 +2156,410 @@ chosen) rather than a repair of what broke.
 bronze run isn't created until the next morning). Recovery is always `airflow tasks clear` on an
 existing scheduled run, with **full `+00:00` timestamps** — bare dates like `-s 2026-10-04`
 silently match nothing ("Nothing to clear") because the logical dates sit at 01:30/02:00/04:00/05:00.
+
+## Session 21 (2026-12-08): RAG chatbot scoped; `crime_incidents` indexed
+
+Work between Session 20 and here (committed as `21fd73c` on 2026-11-20) was not logged in
+this file. Branch for the chatbot work: **`feat/rag-chatbot`** (commit only when asked).
+
+### RAG chatbot decisions (user-confirmed; do not re-litigate)
+
+- **Neo4j GraphRAG**, self-hosted **Community** edition in Docker. Graph holds a **rolling
+  window of whole calendar years: the last 5 full years + current year-to-date** (today:
+  2021-01-01 onward). New data is added to the graph nightly; data older than the window is
+  pruned. Extends the existing unwired `airflow/chicago_crime_scripts/gold/build_gold_neo4j_nodes_edges.py`
+  model (Crime/Date/Location/CrimeType) with **area nodes** (community area, ward, district,
+  beat) and **ADJACENT_TO** links. NB: `prune_old_neo4j_data.py` defaults to a 365-day
+  retention and must change.
+- **Questions that touch any date before the window go to SQL** (`chicago_crime_new`, all
+  2001+ data), **whole question to SQL** (no splitting), reusing `sql_chatbot`'s SQL-writing
+  prompt + validate/retry loop (copied into Python; `sql_chatbot` itself stays untouched and
+  live). Its relevance prompt says "2020 to present", which is stale: fix only in our copy.
+  NB: `sql_chatbot` already runs `openai/gpt-oss-120b` (the "Llama-3.3-70B" note in the
+  sql_chatbot section above is outdated).
+- **Forecasts are read from Postgres**, not copied into Neo4j.
+- **MCP:** the graph agent talks to Neo4j through Neo4j's official Cypher MCP server
+  (matches the `NEO4J_MCP_URL` already in the Vault template). Write tool not exposed; read
+  transactions + Cypher validation, since Community edition has no RBAC (no read-only users).
+- **Multi-agent LangGraph** (Python): supervisor; graph analyst (text-to-Cypher); SQL analyst
+  (pre-window); knowledge agent (Neo4j vector index over a small text corpus: glossary, area
+  profiles, example question→Cypher pairs); forecast agent; chart agent; answer writer.
+- **LLM:** Groq `openai/gpt-oss-120b`, **same Groq key as sql_chatbot** (free tier now;
+  limits are shared with the live text2sql bot). **Embeddings:** Mistral API.
+- **Charts:** agent emits **Vega-Lite** specs rendered client-side (`vega-embed`), never
+  LLM-written code; query result rows are attached by the backend, not typed by the LLM.
+- **Memory:** server-side LangGraph Postgres checkpointer keyed by a per-tab id held in
+  `sessionStorage` (gone when the tab closes). Server-side expiry: **24 h of inactivity**.
+- **Langfuse:** new project **"chicago crime project"**, tracing mirroring sql_chatbot (one
+  `chat` trace per question, sessionId = tab id, per-LLM-call generations with token usage,
+  outcome tag, 👍/👎 as `user_feedback` score). Langfuse is on `observability-network`, not
+  `data-infra-network`: the chat service must join both.
+- **Dedicated `/chat` page**, **public**, **no rate limits for now** (user will add later).
+  The chat API moves to `/rag-api/` since `/chat` is now a page route (nginx's prepared
+  `/chat/` block needs adjusting).
+- **Secrets:** the user runs all Vault commands themselves (auto mode also blocks Claude from
+  using the root token at `docker/vault/token`).
+
+### `crime_incidents` indexes: done, measured
+
+`backend/sql/001_crime_incidents_indexes.sql` (re-runnable): 7 indexes built `CONCURRENTLY`
+(about 1 GB total, 1m40s): `INCIDENT_DATE`; `(YEAR, CRIME_TYPE)`; `CRIME_TYPE_CLEAN`;
+`(COMMUNITY_AREA|DISTRICT|WARD, INCIDENT_DATE)`; and an **expression index on
+`("PROCESS_DATE"::date)`** for the bronze DAG's nightly delete (verified via EXPLAIN: it is
+now a bitmap index scan, not a full scan). Typical queries went from 1.3–2.7 s to 3–50 ms;
+live `/api/stats/summary` ~5.4 s → 0.76 s, `/api/trend/district` ~2.5 s → 0.14 s. Full table
+in `to be learned.md`.
+
+### Findings (not fixed)
+
+- **`postgres_db` `/dev/shm` raised 64 MB → 1 GB: FIXED same day.** `VACUUM (ANALYZE)` had
+  failed with "could not resize shared memory segment … No space left on device" (shm, not
+  disk), which would also have hit the chatbot's large parallel SQL queries. Added
+  `shm_size: 1g` to `docker/postgres-docker.yaml` (backup `postgres-docker.yaml.bak-20261208`)
+  and recreated with `docker compose -f postgres-docker.yaml up -d postgres` at 16:46 UTC
+  (user-approved). Same image sha (`cafbe13c…`), same volume `docker_postgres_data`, ~2 s down.
+  Verified: 8,678,026 rows + 7 valid indexes intact; `VACUUM (ANALYZE, PARALLEL 2)` now
+  succeeds (2.1 s); dashboard, text2sql, Langfuse and MLflow all return 200 with no container
+  restarts. `airflow_scheduler` crashed once on losing its metadata DB (`cars_db`) and its
+  `unless-stopped` policy restarted it; `airflow jobs check` shows it alive, no import errors.
+  Ignore compose's "orphan containers" warning (other services share project name `docker`);
+  **never** pass `--remove-orphans` here.
+- **`ai_agent` role** (user-created; there is no role named `agent`): SELECT-only on every
+  `chicago_crime_new` table + the `temporal_crime_stats` view, can't write anywhere. Missing:
+  no `statement_timeout`; no SELECT on `chicago_crime_analytics.studio_area_snapshot`
+  (per-crime-type forecasts).
+  User approved `statement_timeout = '15s'` + that GRANT; the user runs the commands
+  (given in-session alongside the Vault commands, plus a new `chicago_crime_chat` DB /
+  `chat_checkpointer` role for LangGraph checkpoints). **Not yet run as of 16:50 UTC.**
+- `docker/vault/rendered/rag.env` was last rendered **2026-04-21** (old Vault instance);
+  its values are stale and get replaced once the user writes the new secrets.
+- `crime_incidents`: 8,678,026 rows but 8,678,020 distinct `INCIDENT_ID`s: **6 duplicates**.
+  Not investigated.
+
+### Phase 0 (Neo4j + MCP), started 2026-12-08
+
+- **User ran all secret/DB commands.** Verified: `ai_agent` has `statement_timeout=15s` and
+  SELECT on `chicago_crime_analytics.studio_area_snapshot`; `chat_checkpointer` role and
+  `chicago_crime_chat` DB (owner `chat_checkpointer`) exist. Vault paths written by the user:
+  `secret/data/rag/{mistral,groq,langfuse/client,checkpoint,postgres_agent}`,
+  `secret/data/neo4j/admin` (KV-v2 mount `kv`).
+- **`vault_agent` had stopped rendering.** No file in `docker/vault/rendered/` had changed since
+  April, and the container had logged nothing since the Dec 5 host restart. After about 12
+  failed retries on a missing secret the agent stops re-reading that template, so newly
+  written secrets are never picked up until it restarts. Only `airflow-docker.yaml` consumes
+  a rendered file (`airflow.env`, read only at container creation). **Restarting the agent is
+  the user's step** (auto mode blocks Claude from doing it): `sudo docker restart vault_agent`.
+- **Template changes** (backups: `docker/vault/templates.bak-20261208/`,
+  `rendered.bak-20261208/`, `agent.hcl.bak-20261208`):
+  - `rag.env.ctmpl`: LangSearch block wrapped in a template comment (a missing secret blocks
+    the whole file and web search is out of scope); added `AGENT_PG_USER`/`AGENT_PG_PASSWORD`
+    from `rag/postgres_agent`; `LANGFUSE_HOST` → `http://langfuse-web:3000` (the old
+    `langfuse` name doesn't resolve).
+  - `neo4j.env.ctmpl` now holds **only `NEO4J_AUTH`**. Tested: the neo4j image turns every
+    `NEO4J_*` env var into a setting, and with `NEO4J_USERNAME`/`NEO4J_PASSWORD` present Neo4j
+    5 exits with "Unrecognized setting … PASSWORD". Memory settings moved to the compose file.
+  - New `neo4j-mcp.env.ctmpl` (`NEO4J_USERNAME`/`NEO4J_PASSWORD`, same secret), registered in
+    `agent.hcl`, so the MCP container gets only the Neo4j credential.
+- **`docker/neo4j-docker.yaml`** (compose project `neo4j`): `neo4j:5.26-community` (5.26.34,
+  digest-pinned), APOC with `dbms.security.procedures.allowlist=apoc.meta.*` (no URL/file
+  procedures), 2G heap + 2G page cache, ports 127.0.0.1:9536 (browser) / 9537 (bolt),
+  `restart: unless-stopped`, healthcheck. `neo4j-mcp` = `mcp/neo4j-cypher` v0.6.0
+  (digest-pinned), HTTP transport at `http://neo4j-mcp:8000/mcp/`, `NEO4J_READ_ONLY=true`
+  (write tool hidden), 20 s read timeout, 3000-token response cap, allowed hosts
+  `neo4j-mcp[:8000]`, no host port. Its read path classifies queries with `EXPLAIN` and
+  blocks `query_type` containing "w", then runs with READ routing. Schema writes ("s") must
+  be tested to confirm READ routing rejects them.
+
+### Phase 0: DONE and verified (2026-12-08)
+
+**Secrets** (checked by shape and live API calls, values never printed): Mistral key → HTTP 200
+on `/v1/models`; Langfuse keys → project `chicago_crime_project`; checkpoint URI connects as
+`chat_checkpointer` @ `chicago_crime_chat` and can create/drop tables; `ai_agent` connects with
+`statement_timeout=15s`, reads `crime_incidents` and `studio_area_snapshot`, and gets
+"permission denied" on CREATE TABLE and DELETE. **Groq key in Vault is wrong**: 57 chars with
+whitespace (the copy command didn't strip a space from `sql_chatbot/web/.env`). The trimmed
+value equals sql_chatbot's key; the user re-runs a corrected command. The agent re-reads
+existing secrets every ~5 min, so no restart is needed after that.
+`rendered/neo4j-mcp.env` is root-owned 0640 (fine for compose, which runs as root).
+
+**Running:** `neo4j` (healthy, 5.26.34 community) + `neo4j-mcp`, via
+`sudo docker compose -f docker/neo4j-docker.yaml up -d` (project `neo4j`).
+
+**SECURITY BUG FOUND AND PATCHED in upstream mcp-neo4j-cypher v0.6.0.** `server.py` passes
+`routing_control=RoutingControl.READ` to `execute_query`, but neo4j driver 6.1.0's keyword is
+`routing_`. The unknown kwarg is silently sent as a Cypher *parameter*, so every "read" query
+ran in **WRITE** mode. The tool's EXPLAIN pre-check only blocks `query_type` "w", so schema
+writes ("s": CREATE/DROP INDEX, constraints) went through `read_neo4j_cypher` even with
+`NEO4J_READ_ONLY=true`. Reproduced: CREATE INDEX via the read tool created a real index
+(dropped). Ruled out first: EXPLAIN does not execute schema commands; Neo4j itself does reject
+all writes when the access mode really is READ (bolt:// and neo4j:// alike). Fix:
+`docker/neo4j-mcp/Dockerfile` → image `custom-neo4j-mcp:0.6.0-routingfix` (sed
+`routing_control=` → `routing_=`, build fails if the patch doesn't apply). Also
+`NEO4J_SCHEMA_SAMPLE_SIZE=1000` must be set, or `get_neo4j_schema` sends `sample: None`.
+Remove the patch when upstream fixes it. Worth reporting upstream.
+
+**Verified after the patch** (`docker/neo4j-mcp/smoke_test.py`, re-run after any image change):
+tools = `get_neo4j_schema`, `read_neo4j_cypher` only; schema + read OK; data write rejected
+by the pre-check; schema write rejected by Neo4j (AccessMode); `apoc.load.json` not registered
+(allowlist works, built-in `db.index.vector.*` still available); `write_neo4j_cypher` unknown;
+foreign Host header → HTTP 400; nothing left in the DB. Vector index round-trip works (cosine,
+exact match 1.0). The MCP server still answers after `docker restart neo4j` (driver reconnects).
+
+**Note for Phase 1/2:** the MCP read path is now safe on its own, but the chat agent should
+still validate LLM-written Cypher itself (defence in depth). `studio_area_snapshot` already has
+~8.9M rows: the forecast agent must query it with the `DISTINCT ON` freshest-row pattern
+(see C12), and probably needs an index.
+
+### Phase 1a: Neo4j crime graph LOADED and verified (2026-12-08)
+
+User decisions: **source = Postgres `crime_incidents`** (not Silver); graph design approved
+as proposed; block/location description are Crime properties, not nodes.
+
+**Loader:** `airflow/chicago_crime_scripts/gold/neo4j_crime_graph.py` (plain Python: psycopg2
++ neo4j driver, runs in the Airflow image; full model in its docstring). Subcommands
+`schema | reference | backfill | incremental --since --until | prune | adjacency | verify`.
+Key choices:
+- **Crime key = `INCIDENT_ID`.** It is unique in 2021+ data; `CASE_NUMBER` has 182 collisions,
+  so the old Spark loader (`build_gold_neo4j_nodes_edges.py`, left unused) would have merged
+  distinct incidents.
+- Area ids normalised to int (`016`/`16` → 16). Ids missing from the lookup tables (district
+  31/61, community area 0, ward 0) get no area link; type/date links stay.
+- `Beat-[:PART_OF]->District` uses `beat // 100` (only 129 of 1.41M rows disagree); each
+  crime's own `IN_DISTRICT` uses its recorded district.
+- Upserts MERGE on id and delete/recreate the classification links: fully idempotent.
+- Window = Jan 1 of (Chicago year − 5) onward → 2021-01-01 today; `prune` is a no-op until
+  2027-01-01.
+- ADJACENT_TO from MinIO boundary GeoJSON (`area_num_1` / `ward` / `dist_num`), projected to
+  metres; neighbours = borders shared for ≥30 m within 15 m tolerance (no corner-only
+  touches). Edges carry `shared_border_m`.
+
+**Loaded:** 1,409,629 Crime (2021-01-01 … 2026-11-27), 2,156 Date, 276 Beat, 77 CommunityArea,
+50 Ward, 31 CrimeType, 23 District, 7 CrimeCategory; 8,458,000 relationships; ADJACENT_TO
+190 / 122 / 47 pairs (community area / ward / district, none isolated). Lincoln Park's
+neighbours = North Center, Lake View, Near North Side, West Town, Logan Square (correct).
+930 MB on disk. Load speed ~2,500–3,000 crimes/s (2021 in 82 s; 2022→today in 6.5 min).
+**`verify` = ALL OK**: counts by year, crime type, community area, district and arrest match
+Postgres exactly (15 s). Sample "thefts in Lincoln Park 2023" = 1,656 in both, 0.28 s.
+
+**Nightly DAG:** `airflow/chicago_crime_neo4j_dag.py`, 02:30 UTC: `wait_for_bronze` (sensor
+on `load_to_postgres` at 01:30; a skipped bronze load counts as done) → `upsert_new_crimes`
+(PROCESS_DATE in [D−17, D−10]: bronze run D loads PROCESS_DATE = D−10, and PROCESS_DATE is
+the incident date; the 7-day lookback heals missed runs) → `prune_old_crimes` →
+`refresh_adjacency` → `verify_against_postgres` (fails the run on any mismatch). Credentials
+via Airflow Variables from Vault: PG_USER, PG_PASSWORD, MINIO_*, and **NEO4J_PASSWORD, which
+does not exist yet** (user adds it). The DAG is registered with no import errors and is
+**paused** until then.
+
+Ops notes: the one-off runs used scratchpad helpers that pipe credentials into
+`docker exec -i airflow_scheduler` (read-only `ai_agent` for Postgres), never via argv. Running
+the module under the `airflow` CLI context swallows its INFO logs (Airflow configures logging
+first); query Neo4j to confirm results.
+
+Next: **Phase 1b**, the knowledge corpus + Neo4j vector index (Mistral embeddings): glossary,
+area profiles, verified example question→Cypher pairs.
+
+### Phase 1b: knowledge corpus (2026-12-08). Built and verified; embedding BLOCKED on Mistral billing
+
+- `chicago_crime_neo4j_dag` **unpaused**. `NEO4J_PASSWORD` is now an Airflow Variable (user
+  copied it from `secret/data/neo4j/admin`); verified Airflow authenticates to Neo4j with it.
+- **New project `rag/`** (uv, Python 3.12, src layout, package `chicago_crime_rag`); this is
+  where the Phase 2 chat service will live. For now it holds `knowledge/`:
+  - `examples.yaml`: 32 question→Cypher pairs covering counts, top-N, monthly/daily trends,
+    year-over-year, neighbours (ADJACENT_TO), arrest rates, hour/day-of-week, location types,
+    wards by number, beats-in-district, "last N days" relative to the latest data date, YTD vs
+    same period last year, district↔community-area overlap. **All 32 run in READ mode**
+    (most < 0.6 s, slowest 2.2 s); 3 cross-checked against Postgres and they match exactly
+    (Austin 49 homicides 2024; narcotics 2024 5,990 / 5,771 arrests; Ward 28 domestic
+    batteries 2023 = 1,181).
+  - `glossary.yaml`: 20 entries (data source, reported ≠ actual, 10-day lag, graph window vs
+    SQL, project category taxonomy incl. its quirks (Other Offense = Property, Liquor Law
+    Violation = Drug), arrest/domestic flags, homicides counted per victim, 00:00 and
+    1st-of-month artifacts, the partial-load days, incident id vs case number, geographies,
+    neighbour definition, counts-not-rates, forecasts). `{latest_date}` etc. are filled from the
+    graph at build time.
+  - `aliases.yaml`: 56 neighbourhood/landmark names → community area(s). **Drafted from general
+    knowledge: the user should review it.** The build fails on any area name that doesn't exist.
+  - `build.py`: `--verify-examples`, `--dry-run`, full build. Labels `ExampleQuery` (embeds the
+    question only), `GlossaryEntry`, `AreaProfile` (150: 77 + 50 + 23, generated from the graph:
+    aliases, neighbours, overlapping other-area types (≥10% of crimes), latest full year's
+    total + rank + arrest rate + top 3 types, "built from data through" stamp),
+    `(:AreaProfile)-[:DESCRIBES]->(area)`. One cosine vector index per label (1024 dims,
+    `mistral-embed`); stored `text_hash` means only changed docs get re-embedded. The dry run
+    produced 202 documents.
+- **BLOCKER:** Mistral `/v1/embeddings` → HTTP 402 `billing_no_api_budget_configured` ("You
+  need a subscription to access this API"). `/v1/models` works, which is why the key looked
+  valid before. The user must activate a plan for the workspace in the Mistral console; then
+  run the full build.
+- Host runner: scratchpad `run_knowledge.py` sets credentials in-process from the rendered
+  Vault files (bolt://localhost:9537), run via `uv run python run_knowledge.py [--dry-run]`.
+
+### Embeddings: switching to a LOCAL model (decided 2026-12-08)
+
+User decisions: run embeddings **locally in a separate embedding container**, capped at about 1
+CPU core; **English only** (no multilingual model); **keep the Mistral secret** in Vault (and
+its template lines). Gemini was considered (`gemini-embedding-2`: GA Apr 2026, 128–3072 dims
+via MRL, no task_type, multiple inputs → ONE combined embedding) and dropped in favour of local.
+Local also avoids sending visitors' questions to an outside embedding API.
+
+**Benchmark** (scratchpad `embed_bench/`: fastembed ONNX, `threads=1`, 202 corpus docs, 32
+hand-written visitor-style questions with expected docs, per-label cosine retrieval):
+
+| model | dims | hit@1 | hit@3 | MRR | query median | corpus (202 docs) | peak RSS |
+|---|---|---|---|---|---|---|---|
+| BAAI/bge-small-en-v1.5 | 384 | 20/32 | 27/32 | 0.746 | 17 ms | 22 s | 392 MB |
+| **BAAI/bge-base-en-v1.5** | 768 | **22/32** | **29/32** | **0.806** | 59 ms | 74 s | 968 MB |
+| nomic-ai/nomic-embed-text-v1.5 | 768 | 19/32 | 25/32 | 0.707 | 74 ms | 96 s | 1,437 MB |
+
+Caveat: fastembed's bge models are Qdrant's *quantized* ONNX exports; a server running full
+weights may score slightly differently, so re-run the same test set against the deployed
+container. Main failure pattern for every model: **neighbourhood names → area profile**
+("Streeterville", "Gold Coast", "University of Chicago") often rank a ward or another area
+first, because ward names are neighbourhood lists. Proposed fix: resolve place names with a
+deterministic lookup (area names + ward names + aliases.yaml, fuzzy match) and use vectors for
+glossary/examples. Example retrieval should pass the top 3 (hit@3 = 29/32 for bge-base).
+Awaiting user's choice of model and server.
+
+### Phase 1 COMPLETE (2026-12-08): local embeddings deployed, corpus embedded, retrieval verified
+
+User approved: **BAAI/bge-base-en-v1.5**, served by **Hugging Face TEI (CPU)** in its own
+container; place names resolved by **lookup first**, vectors for meaning; retrieval test kept
+in the repo.
+
+- **`docker/embeddings-docker.yaml`** (compose project `embeddings`, container `embeddings`):
+  `ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1` (digest-pinned), model revision
+  pinned `a5beb1e3…`, `cpus: 1.0`, `mem_limit: 2g` (uses ~500 MB), `RAYON/MKL/OMP_NUM_THREADS=1`
+  (image default RAYON 8 would thrash one core), `restart: unless-stopped`, healthcheck,
+  127.0.0.1:9538 + `http://embeddings:80` on data-infra-network. ~90 ms per query over HTTP.
+  Startup log noise, harmless: ONNX download fails (CDN), so it falls back to the candle
+  backend (fp32, CLS pooling, correct for bge); GeLU-tanh approximation warning (consistent
+  for docs and queries); max_batch_requests forced to 4.
+- **`knowledge/build.py`** now embeds via TEI (Mistral code removed; the Mistral *secret* stays
+  in Vault per user). It refuses to run if `/info` reports a model or revision other than the
+  pinned one. Text hash = model@revision + text, so a rebuild re-embeds only changed docs
+  (second run: "0 of 202"). `QUERY_PREFIX` (bge retrieval instruction) is for questions only.
+  It also sets `CommunityArea.aliases` and creates FULLTEXT index **`area_name_lookup`** on
+  CommunityArea|Ward|District [name, aliases].
+- **`knowledge/lookup.py` `resolve_place()`**: "Ward N" / "District N" by regex, otherwise
+  Lucene (boosted exact phrase OR each word with ~1 fuzziness for words of 3+ letters). It takes
+  the best hit per kind and makes the primary CommunityArea > District > Ward (unless the CA
+  hit is < 30% of the top score). The candidates list keeps the ward too, since ward names
+  legitimately contain neighbourhoods.
+- **`knowledge/eval_retrieval.py` + `retrieval_testset.json`** (35 cases): production path
+  (TEI → Neo4j vector index / full-text lookup). **Vector hit@1 21/32, hit@3 29/32, MRR 0.777;
+  lookup 14/14** (incl. typos "wicker prk" → West Town, "Englewod" → Englewood). Exits
+  non-zero if hit@3 < 0.85. Re-run after any model/corpus/alias/lookup change.
+- Neo4j now also holds 32 ExampleQuery, 20 GlossaryEntry, 150 AreaProfile (+DESCRIBES) and
+  indexes `example_query_embedding`, `glossary_entry_embedding`, `area_profile_embedding`
+  (768-d cosine), `area_name_lookup`, all ONLINE.
+- **Open:** corpus refresh cadence. Glossary text embeds `{latest_date}`, so a daily rebuild
+  re-embeds ~2 docs; profiles change once a year. Not scheduled yet; candidate for Phase 4
+  (needs the build to run where it reaches both TEI and Neo4j, e.g. the chat image).
+- `chicago_crime_neo4j_dag`'s first scheduled run is 2026-12-09 02:30 UTC (start_date
+  2026-12-08 means the first interval closes then). Not yet observed.
+
+## Session 21b (2026-12-08): Phase 2 design APPROVED; build started
+
+`rag/DESIGN.md` approved with all defaults:
+1. Move Groq to the Developer plan before a public announcement; build and test on the free tier
+   (published free limits for gpt-oss-120b: 30 RPM / 1K RPD / 8K TPM / 200K TPD, shared with
+   text2sql).
+2. The chart decision lives in the answer call (no separate chart LLM call); Vega-Lite is
+   assembled in code.
+3. Anonymous visitor id in localStorage for Langfuse `user_id` (mirrors sql_chatbot).
+4. 2 follow-up suggestions per answer.
+5. sql_chatbot's SQL prompt copied **verbatim**, despite its int-vs-text id inaccuracies.
+6. If Neo4j/MCP is down, data questions fall back to SQL.
+7. The chat service goes in `backend/docker-compose.yml`.
+8. Raise MCP `NEO4J_RESPONSE_TOKEN_LIMIT` from 3000 to ~40000.
+Max 3 LLM calls per question (plan → query → answer); everything else is code.
+
+### Phase 2 build: service running (2026-12-08)
+
+**Code (`rag/src/chicago_crime_rag/`):** `config.py` (pydantic-settings), `tools/neo4j_mcp.py`
+(ALL Neo4j access via the MCP read tool; the service holds no Neo4j credentials),
+`tools/guards.py` (Cypher: write/admin keywords, CALL only `db.index.{vector,fulltext}.queryNodes`
+or `{}` subqueries, single statement, RETURN required, LIMIT 1000 appended; SQL: sql_chatbot's
+DML regex + sqlglot single read-only SELECT), `tools/postgres.py` (ai_agent pools for
+chicago_crime_new / chicago_crime_analytics, sql_chatbot-style `fetch_schema` + `EXPLAIN`
+validation, `fetchmany` cap), `tools/forecast.py` (fixed queries; predictions mapping
+community_area→'district', district→'police_district'; studio freshest row via DISTINCT ON;
+studio crime types UPPERCASE, categories → `*_count` rollups), `tools/retrieval.py` (TEI + vector
+search via MCP; checks the pinned model at startup), `charts.py` (Vega-Lite from the LLM's
+encoding + real rows; invalid → no chart), `llm.py` (ChatGroq, `max_retries=0`, one wait on 429
+if retry-after ≤ 20 s, else `RateLimited`), `prompts/` (`sql_system_prompt.txt` = sql_chatbot
+SYSTEM_PROMPT **verbatim**, extracted programmatically from commit bb1c024, 2,348 chars),
+`agent.py` (LangGraph: plan → route → graph_analyst|sql_analyst|forecast_analyst|knowledge →
+answer; plan uses `with_structured_output(json_schema, strict)`; answer streams tokens and ends
+with `<<<META>>>{json}` holding the chart encoding + 2 suggestions, held back from the
+stream), `api.py` (FastAPI under `/rag-api`: SSE `/chat`, `/feedback`, `/health`; each turn runs
+in a background task inside one Langfuse trace; trace tags `outcome:*`, `route:*`; threads
+table + sweeper deletes checkpoints idle > 24 h). `knowledge/lookup.py` refactored: pure
+helpers + sync `resolve_place` (scripts) + async `aresolve_place(run, …)` (service).
+Library versions: langgraph 1.2.25, langgraph-checkpoint-postgres 3.2.1, langchain-groq 1.2.1,
+mcp 2.3.0 (`streamable_http_client` yields `(read, write)`), langfuse 5.3.0
+(`propagate_attributes`, `create_score(score_id=…)`), fastapi 0.165.2, sqlglot 30.39.
+
+**Deploy:** `rag/Dockerfile` (python:3.12-slim + uv 0.12.17, `uv sync --frozen`, non-root uid
+10001), service `rag` in `backend/docker-compose.yml` (image `chicago-crime-rag:latest`,
+container `chicago_crime_rag`, env_file `../../docker/vault/rendered/rag.env`, networks
+data-infra + observability, healthcheck on /rag-api/health, no host port). Started with
+`docker compose up -d --no-deps rag` (other services untouched). MCP
+`NEO4J_RESPONSE_TOKEN_LIMIT` 3000 → 40000 (smoke test re-run: all pass).
+`frontend/nginx.conf`: live `location /rag-api/` (SSE: buffering/cache/gzip off, 300 s read)
+using `resolver 127.0.0.11` + a variable upstream, so nginx still STARTS if the chat container
+is down (a literal upstream host would take the whole dashboard down). `nginx -t` OK; **not
+yet deployed** (needs a frontend image rebuild).
+
+**Verified:** 25 offline unit tests (`rag/tests/test_offline.py`) pass. Health: postgres,
+memory, graph, embeddings all OK. First end-to-end question "How many thefts were there in
+Wicker Park in 2024?" → West Town, correct Cypher on attempt 1, **2,661 (matches Postgres)**,
+3.6 s total, first token 3.5 s. Langfuse (server **4.91**: the v1 `/api/public/traces` API is
+gone, use `/api/public/v2/observations?traceId=…&fields=core,basic,usage,model,metadata`):
+the trace has root `chat` (agent) → LangGraph nodes → 3 ChatGroq generations;
+session/user/env/metadata (route, outcome, attempts) set; **3,594 tokens for the whole
+question** (~2 questions/min on the free tier). Cost is empty: Langfuse has no price for
+`openai/gpt-oss-120b` (a custom model definition in the UI would fix that).
+
+### Phase 2 COMPLETE (2026-12-08): end-to-end verified, API live at /rag-api/
+
+**E2E results** (every number cross-checked against Postgres / the graph): graph route (thefts in
+Wicker Park 2024 → West Town 2,661; monthly homicides 2023, all 12 months exact; top-5 robbery
+areas 2025 exact; district burglaries 2025 → Near West 881), SQL route for pre-window (burglaries
+2015 = 13,184 exact), forecast route (Lincoln Park next week, values = `predictions`), definition
+route (domestic flag, from the glossary), off-topic (weather → polite scope reply), charts
+(line for trends, bar for rankings; built from the real rows), 2 suggestions per answer.
+Typical: 3 LLM calls, ~3,600 tokens, first token ~2.5–3.5 s, total ~3–4 s.
+
+**Bugs found by E2E and fixed:**
+1. Follow-up "now only for Austin" was classified **off_topic** (the planner read Austin as
+   Austin, TX), although memory worked (it rewrote it as "...for Austin"). Fix: the planner
+   prompt says every place is in Chicago unless stated otherwise and places are extracted for
+   every intent; plus a code safety net in `route_node`: off_topic + a place that resolves to
+   a Chicago area → data. "Austin, Texas" doesn't resolve, so it stays off-topic.
+2. **The LLM did arithmetic and got it wrong:** it summed the 2023 monthly homicides to "735";
+   the truth is **638**. Fix: `agent.summarize()` computes exact total/average/max/min (+ where)
+   over ALL rows (not just the 30 shown) and lists zero months/hours (missing rows in count
+   series); the answer prompt forbids any arithmetic. Re-test: "638", correct extremes. Unit
+   test added.
+3. Answers repeated the whole result table in Markdown → the prompt now says summarise (the UI
+   shows table/chart/query), ≤ ~5 numbers, no trailing "---" (also stripped in code).
+4. Forecast values unrounded → `round(...,1)` in SQL.
+
+**SQL fallback verified** with a throwaway container whose MCP URL was unreachable: health
+`degraded` (graph false), the question was answered via SQL, 2,044 thefts in Lincoln Park 2024
+(graph gives the same 2,044); container removed.
+
+**Deployed:** frontend image rebuilt with the `/rag-api/` nginx route; `up -d --no-deps
+frontend`. Dashboard `/`, `/analytics`, `/api/*` and `/rag-api/health` all 200 locally and
+publicly. **SSE through Cloudflare verified** on the public URL (`cf-cache: DYNAMIC`; status
+events arrive progressively at 0.3 / 1.3 / 3.0 s, so nothing buffers).
+⚠️ The chat API is now **publicly reachable with no rate limit** (user decision), even before the
+`/chat` page exists; anyone can spend the shared Groq quota.
+
+Tests: `rag/tests/test_offline.py` 26 passing; ruff clean. Dev client: `rag/scripts/ask.py`.
+Dev traffic used thread ids `devtest-*` (expire after 24 h) and Langfuse sessions `devtest-*`.
+Nothing committed (branch `feat/rag-chatbot`).
+
+**Next: Phase 3**, the `/chat` page (SSE client, streamed answer, chart card + side panel via
+vega-embed, table/query views, suggestions, 👍/👎 → /rag-api/feedback, New chat, per-tab
+thread id in sessionStorage + anonymous user id in localStorage, privacy note).
