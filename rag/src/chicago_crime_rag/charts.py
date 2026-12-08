@@ -58,6 +58,13 @@ def build_chart(encoding: dict | None, columns: list[str], rows: list[dict]) -> 
             y_enc = {"field": y, "type": "quantitative", "title": y.replace("_", " ")}
         if x_type == "nominal" and mark == "bar" and not color:
             x_enc["sort"] = "-y"  # rankings read largest first
+        if x in ("month", "hour", "year", "day_of_week") and x_type in ("ordinal", "nominal"):
+            x_enc["axis"] = {"labelAngle": 0}
+        if x == "month" and x_type == "ordinal" and all(
+                isinstance(r.get("month"), int) and 1 <= r["month"] <= 12 for r in rows):
+            x_enc.setdefault("axis", {})["labelExpr"] = (
+                "['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']"
+                "[datum.value - 1]")
         if x == "day_of_week":
             x_enc["sort"] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
                              "Saturday", "Sunday"]

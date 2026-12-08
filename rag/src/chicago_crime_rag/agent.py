@@ -395,6 +395,17 @@ def summarize(columns: list[str], rows: list[dict]) -> dict:
     label_col = next((c for c in columns if not all(_is_num(r.get(c)) for r in rows)), None)
     if label_col is None and len(columns) > 1:
         label_col = columns[0]  # e.g. month/hour/year keys
+    # Count series keyed by month/hour have no row for a zero period; find those first so
+    # averages include them (11 rows for a 12-month year means one month had zero).
+    missing_periods = 0
+    zero_periods: dict[str, list[int]] = {}
+    for key, full in (("month", range(1, 13)), ("hour", range(24))):
+        if key in columns and all(_is_num(r.get(key)) for r in rows) and len(rows) < len(full):
+            present = {int(r[key]) for r in rows}
+            missing = [k for k in full if k not in present]
+            if missing and len(rows) == len(present):
+                zero_periods[f"{key}s_with_zero"] = missing
+                missing_periods = len(missing)
     out: dict = {"rows": len(rows)}
     for c in columns:
         vals = [r.get(c) for r in rows]
@@ -402,18 +413,13 @@ def summarize(columns: list[str], rows: list[dict]) -> dict:
             continue
         hi = max(rows, key=lambda r: r[c])
         lo = min(rows, key=lambda r: r[c])
-        out[c] = {"total": round(sum(vals), 2), "average": round(sum(vals) / len(vals), 2),
-                  "max": hi[c], "min": lo[c]}
+        periods = len(vals) + missing_periods
+        out[c] = {"total": round(sum(vals), 2), "average": round(sum(vals) / periods, 2),
+                  "max": hi[c], "min": 0 if missing_periods else lo[c]}
         if label_col:
             out[c]["max_at"] = hi.get(label_col)
-            out[c]["min_at"] = lo.get(label_col)
-    # Count series keyed by month/hour skip zero periods; say which are missing.
-    for key, full in (("month", range(1, 13)), ("hour", range(24))):
-        if key in columns and all(_is_num(r.get(key)) for r in rows) and len(rows) < len(full):
-            present = {int(r[key]) for r in rows}
-            missing = [k for k in full if k not in present]
-            if missing and len(rows) == len(present):
-                out[f"{key}s_with_zero"] = missing
+            out[c]["min_at"] = zero_periods and next(iter(zero_periods.values())) or lo.get(label_col)
+    out.update(zero_periods)
     return out
 
 

@@ -1,7 +1,12 @@
+import { lazy, Suspense } from 'react'
 import { NavLink, Route, Routes } from 'react-router-dom'
 import { ChicagoStar } from './components/ChicagoStar'
 import { AnalyticsPage } from './pages/AnalyticsPage'
 import { ForecastPage } from './pages/ForecastPage'
+
+// Lazy: the chat page pulls in Vega and Markdown rendering, which the dashboard pages
+// shouldn't have to download.
+const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })))
 
 // The shared chrome (header + nav) plus the route table. Each page owns its
 // own data fetching and layout — see pages/. The Forecast page's contents
@@ -20,12 +25,21 @@ export default function App() {
             Forecast
           </NavLink>
           <NavLink to="/analytics">Analytics</NavLink>
+          <NavLink to="/chat">Ask</NavLink>
         </nav>
       </header>
 
       <Routes>
         <Route path="/" element={<ForecastPage />} />
         <Route path="/analytics" element={<AnalyticsPage />} />
+        <Route
+          path="/chat"
+          element={
+            <Suspense fallback={<p className="status page">Loading…</p>}>
+              <ChatPage />
+            </Suspense>
+          }
+        />
       </Routes>
     </>
   )

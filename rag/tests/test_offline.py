@@ -115,3 +115,19 @@ def test_summary_is_exact():
     assert summarize(["month", "homicides"], gappy)["months_with_zero"] == [9]
     named = [{"area": "Austin", "n": 353}, {"area": "Loop", "n": 229}]
     assert summarize(["area", "n"], named)["n"]["max_at"] == "Austin"
+
+
+def test_summary_average_counts_zero_months():
+    from chicago_crime_rag.agent import summarize
+    rows = [{"month": m, "homicides": 4} for m in range(1, 13) if m != 9]  # 11 rows, total 44
+    s = summarize(["month", "homicides"], rows)
+    assert s["homicides"]["average"] == round(44 / 12, 2)
+    assert s["homicides"]["min"] == 0 and s["homicides"]["min_at"] == [9]
+
+
+def test_month_axis_names_and_safe_types():
+    spec = build_chart({"mark": "line", "x": "month", "y": "thefts"}, ["month", "thefts"], ROWS)
+    assert spec["encoding"]["x"]["axis"]["labelAngle"] == 0 and "Jan" in spec["encoding"]["x"]["axis"]["labelExpr"]
+    # month given as temporal must not crash
+    assert build_chart({"mark": "line", "x": "month", "y": "thefts", "x_type": "temporal"},
+                       ["month", "thefts"], ROWS) is not None

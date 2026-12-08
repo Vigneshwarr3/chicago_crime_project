@@ -2563,3 +2563,50 @@ Nothing committed (branch `feat/rag-chatbot`).
 **Next: Phase 3**, the `/chat` page (SSE client, streamed answer, chart card + side panel via
 vega-embed, table/query views, suggestions, 👍/👎 → /rag-api/feedback, New chat, per-tab
 thread id in sessionStorage + anonymous user id in localStorage, privacy note).
+
+### Commit 189979d (2026-12-08): Phases 1-2 committed on `feat/rag-chatbot` (not pushed)
+
+Excluded the user's own untracked `backend/test.py`. Staged-diff secret scan was clean.
+⚠️ **Pre-existing exposure, not fixed:** the committed CLAUDE.md has contained the real Postgres
+admin password in plain text (11 occurrences) since commit `21fd73c` (2026-11-20); remote =
+github.com/Vigneshwarr3/chicago_crime_project, visibility not checked (no `gh`). If pushed and
+public: rotate the password and scrub history. User to decide.
+Docker/Vault/Airflow changes (neo4j + embeddings stacks, MCP patch image, templates, Neo4j DAG
+and loader) live OUTSIDE this repo (`/home/vicky/vscode_storage/{docker,airflow}`), unversioned.
+
+## Phase 3 COMPLETE (2026-12-08): /chat page live
+
+**Frontend** (`frontend/src`): `chat/types.ts`, `chat/storage.ts` (thread id + transcript in
+sessionStorage (survive reload, gone when the tab closes; stored rows capped at 200); anonymous
+user id in localStorage), `chat/stream.ts` (fetch + ReadableStream SSE parser, since EventSource
+can't POST; `sendFeedback`), `components/chat/VegaChart.tsx` (lazy `import('vega-embed')`, dark
+theme from the CSS tokens, svg renderer, title dropped because the card/panel header shows it),
+`ResultViews.tsx` (table + query), `ChartPanel.tsx` (side panel with Chart/Table/Query tabs,
+download menu, Esc closes; full-screen sheet ≤960px), `AssistantMessage.tsx` (react-markdown,
+which never renders raw HTML; step indicator; chart card + Expand; "Data & query" disclosure;
+source + data-through footnote; SVG thumbs 👍/👎 → /rag-api/feedback; suggestion chips on the
+last answer), `pages/ChatPage.tsx` (empty-state hero + 6 example questions, Enter to send /
+Shift+Enter newline, 1000-char cap, Stop (AbortController), "+ New chat" → new thread id, AI +
+anonymous-logging privacy note). `App.tsx`: nav "Ask" → `/chat`, page **lazy-loaded**. Deps:
+vega 6.4.0, vega-lite 6.5.0, vega-embed 7.4.1, react-markdown 10.1.0 (no new audit findings).
+Chunks: ChatPage 42 KB gz, vega-embed 282 KB gz, loaded only on /chat. Dashboard pages unchanged.
+Pre-existing audit finding NOT fixed: react-router 6.x high (CVE-2025-68470 bypass, open redirect
+via backslash in <Link>/useNavigate); the fix is a breaking v7 upgrade; the app doesn't navigate to
+user-controlled URLs.
+
+**Backend tweaks from UI testing:** `summarize()` averages now include zero-count periods (11
+monthly rows = 12 months, one zero; min = 0 at the missing month). Chart month axis shows
+Jan..Dec horizontally (labelAngle 0 + labelExpr, only for ordinal 1-12; guarded). The answer
+prompt forbids enumerating every value. 28 unit tests pass.
+
+**Fixed regressions:** the third nav link made the header overlap the wordmark at 390px →
+≤560px: wordmark 20px, star 16.25px (keeps the 0.8125 cap-height lockup), nav gap 12px/13px
+font. Emoji thumbs showed as boxes without an emoji font → inline SVG.
+
+**Verified in headless Chrome** (puppeteer-core + /usr/bin/google-chrome 135, scratchpad
+`ui/chat_ui_test.mjs`): empty state + 6 chips; example → step indicator → answer in 4.3 s
+("638 homicides", exact) + line chart + suggestions; panel tabs (12-row table, Cypher), Esc
+closes; 👍 → feedback 200; typed follow-up "now only for Austin" → 48, "low of 0 (September)",
+chart; reload keeps 4 messages + 2 charts; 390px: no horizontal overflow, panel 390×844
+full-screen; `/` and `/analytics` render; **zero console errors**. Deployed: frontend + rag
+images rebuilt, `up -d --no-deps rag frontend`. Public `/chat` 200.

@@ -114,6 +114,7 @@ Write a clear, accurate, concise answer in Markdown (usually 2-5 sentences or a 
 - The interface already shows the full results table, the chart and the query. Do NOT repeat
   the results as a table or a long list: summarise them (the total, the highest/lowest, the
   trend, notable changes), quoting at most about five numbers. A short list is fine for a top 3.
+  Never enumerate every value (e.g. all 12 months): the chart and table already do.
 - Do not show the query. Do not end with separators such as "---".
 - Never identify individuals; addresses exist only at block level.
 
