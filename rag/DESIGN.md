@@ -130,8 +130,7 @@ answer text (states the period used, "year-to-date", per-victim homicides, count
 etc. when relevant). Then a small JSON tail:
 ```json
 { "chart": null | {"mark": "bar|line|area|point|rect|arc", "x": "month", "y": "thefts",
-                   "color": "community_area", "title": "...", "x_type": "temporal|ordinal|quantitative|nominal"},
-  "suggestions": ["…", "…"] }
+                   "color": "community_area", "title": "...", "x_type": "temporal|ordinal|quantitative|nominal"} }
 ```
 The **chart agent's decision** ("is a chart useful?": a trend, comparison or distribution, ≥3
 points, not a single number) lives in this call's instructions. Code then **assembles the
@@ -140,8 +139,11 @@ the columns, and drops the chart if anything doesn't match. Histograms use `bin:
 numeric x. Charts reuse the dashboard's palette and dark theme.
 
 ## 5. State & memory
-- `thread_id` = random UUID in the tab's `sessionStorage`: a new tab or a closed tab means a new
-  conversation; a reload keeps it.
+- `thread_id` = random UUID per conversation, created by the page. The page keeps each
+  conversation (id, title, transcript) in `localStorage` and lists them in a sidebar; it drops
+  one 24 h after its last message (matching the server expiry below) or when the visitor deletes
+  it. Deleting only removes the browser copy: the server checkpoint expires on its own and
+  Langfuse traces are kept. Follow-up suggestions were removed (2026-12-09).
 - LangGraph `AsyncPostgresSaver` on DB `chicago_crime_chat` (role `chat_checkpointer`, URI from
   Vault). State per thread: turns (question, standalone question, route, query, row count,
   short answer) plus the **last result rows (capped)**, so "chart that by month" and "only
@@ -160,7 +162,6 @@ Events, in order:
 | `table` | `{"columns": [...], "rows": [...≤1000], "truncated": bool}` |
 | `chart` | Vega-Lite spec (data inlined) |
 | `query` | `{"language": "cypher" \| "sql" \| "forecast", "text": "...", "source": "graph" \| "sql" \| "forecast"}` |
-| `suggestions` | `["…", "…"]` |
 | `done` | `{"trace_id", "outcome", "data_through": "2026-11-27"}` |
 | `error` | `{"message", "outcome"}` |
 

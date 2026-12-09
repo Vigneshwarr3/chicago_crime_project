@@ -79,7 +79,6 @@ class State(TypedDict, total=False):
     outcome: str
     answer: str
     chart: dict | None
-    suggestions: list[str]
     fallback: bool
 
 
@@ -145,7 +144,7 @@ async def plan_node(state: State) -> dict:
         "places": [], "unresolved_places": [], "examples": [], "glossary": [], "profiles": [],
         "language": None, "query": None, "columns": [], "rows": [], "truncated": False,
         "attempts": 0, "error": None, "outcome": "", "answer": "", "chart": None,
-        "suggestions": [], "fallback": False,
+        "fallback": False,
     }
 
 
@@ -501,17 +500,13 @@ async def answer(state: State) -> dict:
         chart = build_chart(meta.get("chart") if isinstance(meta, dict) else None, columns, rows)
     if chart:
         emit("chart", chart)
-    suggestions = [str(x)[:200] for x in (meta.get("suggestions") or [])[:2]] \
-        if isinstance(meta, dict) else []
-    if suggestions:
-        emit("suggestions", suggestions)
 
     outcome = state.get("outcome") or ("off_topic" if plan["intent"] == "off_topic" else "answered")
     turn: Turn = {"question": state["message"], "standalone_question": plan["standalone_question"],
                   "route": state.get("route", ""), "language": state.get("language") or "",
                   "query": state.get("query") or "", "row_count": len(rows), "answer": text[:600]}
     turns = (state.get("turns", []) + [turn])[-settings().history_turns:]
-    return {"answer": text, "chart": chart, "suggestions": suggestions, "outcome": outcome,
+    return {"answer": text, "chart": chart, "outcome": outcome,
             "turns": turns,
             # keep the checkpoint small: rows are not needed after the turn
             "rows": rows[:200]}

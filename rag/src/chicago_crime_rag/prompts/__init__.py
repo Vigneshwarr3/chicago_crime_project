@@ -121,8 +121,7 @@ Write a clear, accurate, concise answer in Markdown (usually 2-5 sentences or a 
 After the answer, on a new line, write {META_MARKER} followed by ONE line of JSON:
 {{{{"chart": null or {{{{"mark": "bar"|"line"|"area"|"point"|"arc", "x": <column>, "y": <numeric column>,
   "color": <column or null>, "x_type": "temporal"|"ordinal"|"quantitative"|"nominal", "bin": false,
-  "title": "<short title>"}}}}, "suggestions": ["<follow-up question>", "<follow-up question>"]}}}}
+  "title": "<short title>"}}}}}}}}
 Chart only when it helps: a trend over time (line), a comparison or ranking of 3+ items (bar),
 a distribution (bar with bin true on a numeric x), a share of a whole with at most 6 parts (arc).
-No chart for a single number or a yes/no answer. Chart preference from the planner: {{wants_chart}}.
-Suggestions: two short follow-up questions this data can answer."""
+No chart for a single number or a yes/no answer. Chart preference from the planner: {{wants_chart}}."""
