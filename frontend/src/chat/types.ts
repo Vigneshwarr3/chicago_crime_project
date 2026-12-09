@@ -27,13 +27,13 @@ export interface ChatMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
+  at?: number // when the message was sent, ms (drives the 24 h expiry)
   // assistant only
   pending?: boolean
   step?: Step
   table?: TableData
   chart?: ChartSpec
   query?: QueryInfo
-  suggestions?: string[]
   traceId?: string | null
   outcome?: string
   dataThrough?: string | null

@@ -124,6 +124,20 @@ export interface AnalyticsResponse {
   arrest_by_crime_type: ArrestByCrimeType[]
 }
 
+// --- Architecture page ----------------------------------------------------
+
+export interface StatsSummary {
+  total_crimes: number
+  top_offense_types: { offense_type: string; count: number }[]
+  date_range_start: string | null
+  date_range_end: string | null
+}
+
+export interface AssistantHealth {
+  status: 'ok' | 'degraded' | 'down'
+  checks: Record<string, boolean>
+}
+
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? ''
 
 function buildUrl(path: string, params: Record<string, string | number | null | undefined> = {}) {
@@ -146,4 +160,7 @@ export const endpoints = {
   ) => buildUrl(`/api/studio/${areaType}`, params),
   analytics: (params: { start_year: number; end_year: number; crime_type?: string | null }) =>
     buildUrl('/api/analytics', params),
+  summary: () => buildUrl('/api/stats/summary'),
+  // Served by the chat service, not the data API (same origin, see frontend/nginx.conf).
+  assistantHealth: () => '/rag-api/health',
 }

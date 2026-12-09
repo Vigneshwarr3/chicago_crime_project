@@ -2,38 +2,72 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChicagoStar } from '../components/ChicagoStar'
 import { AssistantMessage } from '../components/chat/AssistantMessage'
 import { ChartPanel } from '../components/chat/ChartPanel'
-import { getThreadId, getUserId, loadMessages, newId, resetThread, saveMessages } from '../chat/storage'
+import { ChatSidebar } from '../components/chat/ChatSidebar'
+import type { ChatSummary } from '../chat/storage'
+import {
+  deleteChat,
+  getCurrentChatId,
+  getUserId,
+  isChatStorageKey,
+  listChats,
+  loadChat,
+  newId,
+  saveChat,
+  setCurrentChatId,
+  startNewChat,
+} from '../chat/storage'
 import { ChatHttpError, streamChat } from '../chat/stream'
 import type { ChartSpec, ChatMessage, DoneEvent, QueryInfo, Step, TableData } from '../chat/types'
 
-// The /chat page: a streamed conversation with the crime-data assistant (rag/ service).
-// Memory is per browser tab (see chat/storage.ts); the server keeps the context, this page
-// keeps the transcript so a reload doesn't blank it.
+// The /chat page: a streamed conversation with the crime-data assistant (rag/ service), with
+// past chats in a sidebar. The server keeps each chat's context; this page keeps the
+// transcripts in the browser for 24 h after their last message (see chat/storage.ts).
 
 const MAX_CHARS = 1000
 const EXAMPLES = [
   'How many thefts were there in Wicker Park in 2024?',
   'Show the monthly trend of homicides in 2023',
-  'Which 5 community areas had the most robberies last year?',
-  'How did burglaries in 2015 compare with 2025?',
   "What's the crime forecast for Lincoln Park next week?",
-  'Why does midnight look like the busiest hour?',
 ]
+const EXPIRY_CHECK_MS = 60_000
 
 export function ChatPage() {
-  const [messages, setMessages] = useState<ChatMessage[]>(() => loadMessages())
+  const [chatId, setChatId] = useState<string>(() => getCurrentChatId())
+  const [messages, setMessages] = useState<ChatMessage[]>(() => loadChat(chatId))
+  const [chats, setChats] = useState<ChatSummary[]>(() => listChats())
+  const [drawerOpen, setDrawerOpen] = useState(false)
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [panel, setPanel] = useState<ChatMessage | null>(null)
-  const threadRef = useRef<string>(getThreadId())
   const abortRef = useRef<AbortController | null>(null)
   const listEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   // Persist the transcript between answers (not on every streamed token).
   useEffect(() => {
-    if (!busy) saveMessages(messages)
-  }, [messages, busy])
+    if (busy) return
+    saveChat(chatId, messages)
+    setChats(listChats())
+  }, [chatId, messages, busy])
+
+  // Drop expired chats while the page is open, and follow changes made in other tabs.
+  useEffect(() => {
+    const refresh = () => setChats(listChats())
+    const timer = window.setInterval(refresh, EXPIRY_CHECK_MS)
+    const onStorage = (e: StorageEvent) => isChatStorageKey(e.key) && refresh()
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!drawerOpen) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setDrawerOpen(false)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [drawerOpen])
 
   // Follow the conversation as it grows.
   useEffect(() => {
@@ -49,10 +83,11 @@ export function ChatPage() {
       const question = text.trim().slice(0, MAX_CHARS)
       if (!question || busy) return
       const botId = newId()
+      const at = Date.now()
       setMessages((prev) => [
         ...prev,
-        { id: newId(), role: 'user', content: question },
-        { id: botId, role: 'assistant', content: '', pending: true, step: 'planning' },
+        { id: newId(), role: 'user', content: question, at },
+        { id: botId, role: 'assistant', content: '', pending: true, step: 'planning', at },
       ])
       setInput('')
       setBusy(true)
@@ -61,7 +96,7 @@ export function ChatPage() {
 
       try {
         await streamChat(
-          { message: question, thread_id: threadRef.current, user_id: getUserId() },
+          { message: question, thread_id: chatId, user_id: getUserId() },
           (event, data) => {
             switch (event) {
               case 'status':
@@ -79,9 +114,6 @@ export function ChatPage() {
               case 'query':
                 patch(botId, (m) => ({ ...m, query: data as QueryInfo }))
                 break
-              case 'suggestions':
-                patch(botId, (m) => ({ ...m, suggestions: data as string[] }))
-                break
               case 'error':
                 patch(botId, (m) => ({ ...m, error: (data as { message: string }).message }))
                 break
@@ -89,6 +121,7 @@ export function ChatPage() {
                 const d = data as DoneEvent
                 patch(botId, (m) => ({
                   ...m,
+                  at: Date.now(),
                   pending: false,
                   traceId: d.trace_id,
                   outcome: d.outcome,
@@ -120,15 +153,51 @@ export function ChatPage() {
         inputRef.current?.focus()
       }
     },
-    [busy, patch],
+    [busy, chatId, patch],
   )
 
-  const newChat = () => {
-    abortRef.current?.abort()
-    threadRef.current = resetThread()
-    setMessages([])
+  // Leave the open chat: stop any answer in progress and save what's there first.
+  const openChat = (id: string, next: ChatMessage[]) => {
+    if (abortRef.current) {
+      abortRef.current.abort()
+      saveChat(chatId, messages.map((m) => (m.pending ? { ...m, pending: false, stopped: true } : m)))
+    }
+    setCurrentChatId(id)
+    setChatId(id)
+    setMessages(next)
     setPanel(null)
+    setDrawerOpen(false)
+    setInput('')
     inputRef.current?.focus()
+  }
+
+  const newChat = () => {
+    if (messages.length === 0) {
+      setDrawerOpen(false)
+      inputRef.current?.focus()
+      return
+    }
+    openChat(startNewChat(), [])
+  }
+
+  const selectChat = (id: string) => {
+    if (id === chatId) {
+      setDrawerOpen(false)
+      return
+    }
+    openChat(id, loadChat(id))
+  }
+
+  const removeChat = (id: string) => {
+    deleteChat(id)
+    if (id === chatId) {
+      abortRef.current?.abort()
+      const fresh = startNewChat()
+      setChatId(fresh)
+      setMessages([])
+      setPanel(null)
+    }
+    setChats(listChats())
   }
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -141,22 +210,46 @@ export function ChatPage() {
   const empty = messages.length === 0
 
   return (
-    <main className={`page chat-page${panel ? ' with-panel' : ''}`}>
+    <main className={`chat-page${panel ? ' with-panel' : ''}`}>
+      <ChatSidebar
+        chats={chats}
+        currentId={chatId}
+        open={drawerOpen}
+        onSelect={selectChat}
+        onNew={newChat}
+        onDelete={removeChat}
+        onClose={() => setDrawerOpen(false)}
+      />
+
       <div className="chat-main">
-        {empty ? (
-          <section className="hero chat-hero">
+        <div className="chat-toolbar">
+          <button
+            type="button"
+            className="chat-menu-btn"
+            aria-label="Show your chats"
+            aria-expanded={drawerOpen}
+            onClick={() => setDrawerOpen(true)}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+              strokeLinecap="round" aria-hidden="true">
+              <path d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+            Chats
+          </button>
+        </div>
+
+        {empty && (
+          <section className="hero">
             <h1>
               <ChicagoStar className="hero-star" />
-              <span className="hero-white">Ask</span>
               <span className="hero-red">Crime</span>
-              <span className="hero-white">Data</span>
+              <span className="hero-white">Chat</span>
             </h1>
             <p>
-              Ask about reported crime in Chicago from <strong>2001</strong> to the latest data, by
-              neighbourhood, ward or police district, or about the <strong>forecasts</strong>. Answers come
-              from the city's crime records, with the query and data shown.
+              Ask about reported crime in Chicago since <strong>2001</strong>, or about the forecasts. Each
+              answer shows the data and query behind it.
             </p>
-            <div className="suggestions examples">
+            <div className="chat-examples">
               {EXAMPLES.map((q) => (
                 <button key={q} type="button" className="chip chip-quiet" onClick={() => void send(q)}>
                   {q}
@@ -164,16 +257,10 @@ export function ChatPage() {
               ))}
             </div>
           </section>
-        ) : (
-          <div className="chat-toolbar">
-            <button type="button" className="link-btn" onClick={newChat}>
-              + New chat
-            </button>
-          </div>
         )}
 
         <div className="chat-log" aria-live="polite">
-          {messages.map((m, i) =>
+          {messages.map((m) =>
             m.role === 'user' ? (
               <div key={m.id} className="msg msg-user">
                 <p>{m.content}</p>
@@ -182,8 +269,6 @@ export function ChatPage() {
               <AssistantMessage
                 key={m.id}
                 message={m}
-                isLast={i === messages.length - 1}
-                onSuggest={(q) => void send(q)}
                 onExpand={setPanel}
                 onFeedback={(id, value) => patch(id, (x) => ({ ...x, feedback: value }))}
               />
@@ -226,8 +311,7 @@ export function ChatPage() {
               {input.length}/{MAX_CHARS} ·{' '}
             </span>
           )}
-          Answers are generated by an AI model (Groq) from public crime records and can be wrong; check the data
-          shown. Questions are logged anonymously to improve the assistant: don't include personal information.
+          AI can be wrong, please check the data and query. Questions are logged, so skip personal info.
         </p>
       </div>
 

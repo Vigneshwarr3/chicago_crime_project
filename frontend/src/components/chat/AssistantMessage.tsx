@@ -17,9 +17,9 @@ function Thumb({ down = false }: { down?: boolean }) {
   )
 }
 
-// One assistant turn: streamed Markdown answer, chart card, data/query disclosure, follow-up
-// suggestions and thumbs up/down. Markdown is rendered by react-markdown with its defaults,
-// which never render raw HTML from the model's output.
+// One assistant turn: streamed Markdown answer, chart card, data/query disclosure and thumbs
+// up/down. Markdown is rendered by react-markdown with its defaults, which never render raw
+// HTML from the model's output.
 
 const STEP_LABEL: Record<Step, string> = {
   planning: 'Understanding your question…',
@@ -45,13 +45,11 @@ function formatDate(iso: string): string {
 
 interface Props {
   message: ChatMessage
-  isLast: boolean
-  onSuggest: (q: string) => void
   onExpand: (m: ChatMessage) => void
   onFeedback: (id: string, value: 0 | 1) => void
 }
 
-export function AssistantMessage({ message: m, isLast, onSuggest, onExpand, onFeedback }: Props) {
+export function AssistantMessage({ message: m, onExpand, onFeedback }: Props) {
   const [feedbackError, setFeedbackError] = useState(false)
   const chartTitle = (m.chart?.title as string | undefined) || 'Chart'
   const vote = async (value: 0 | 1) => {
@@ -136,16 +134,6 @@ export function AssistantMessage({ message: m, isLast, onSuggest, onExpand, onFe
               {feedbackError && <span className="card-note">Couldn't save that.</span>}
             </span>
           )}
-        </div>
-      )}
-
-      {isLast && !m.pending && m.suggestions && m.suggestions.length > 0 && (
-        <div className="suggestions">
-          {m.suggestions.map((s) => (
-            <button key={s} type="button" className="chip chip-quiet" onClick={() => onSuggest(s)}>
-              {s}
-            </button>
-          ))}
         </div>
       )}
     </div>
