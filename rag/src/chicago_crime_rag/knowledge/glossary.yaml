@@ -1,0 +1,151 @@
+# Glossary for the knowledge agent: definitions and data caveats the answers must respect.
+# Placeholders filled at build time from the live graph: {window_start}, {latest_date},
+# {latest_full_year}, {categories}.
+# Keep entries factual and short; each is embedded and retrieved on its own.
+
+- id: data_source
+  title: Where the crime data comes from
+  text: >-
+    The data is the City of Chicago's public "Crimes - 2001 to Present" dataset, extracted from
+    the Chicago Police Department's CLEAR system. Each record is a reported incident of crime,
+    not an arrest or a conviction. Addresses are shown only to the block level (for example
+    "001XX W MADISON ST") to protect privacy.
+
+- id: reported_not_actual
+  title: Reported crime is not all crime
+  text: >-
+    The data only contains crimes that were reported to and recorded by the police. Unreported
+    crime is missing, and changes over time can reflect changes in reporting or policing as
+    well as real changes in crime.
+
+- id: data_lag
+  title: Data lag and the latest available date
+  text: >-
+    New incidents appear about 10 days after they happen, so the newest data currently runs
+    through {latest_date}. Questions about "recent", "last week" or "the last 30 days" are
+    answered relative to that latest data date, not today's date. The current year is
+    year-to-date only, so it must not be compared with full years without saying so.
+
+- id: graph_window
+  title: Which years the graph covers, and older questions
+  text: >-
+    The graph database holds the last five full calendar years plus the current year to date:
+    {window_start} onward. Questions about any period before {window_start} are answered from
+    the full SQL table instead, which goes back to 2001. The most recent full year is
+    {latest_full_year}.
+
+- id: crime_categories
+  title: Crime categories used here
+  text: >-
+    Each crime type belongs to exactly one category in this project's taxonomy: {categories}.
+    Two placements are project-specific and worth mentioning when relevant: "Other Offense" is
+    counted as Property and "Liquor Law Violation" as Drug.
+
+- id: crime_types
+  title: Crime types (primary types)
+  text: >-
+    The crime type is the primary classification of an incident (for example Theft, Battery,
+    Assault, Burglary, Motor Vehicle Theft, Narcotics), following the Illinois Uniform Crime
+    Reporting (IUCR) codes. The description field adds detail within a type (for example
+    "Simple" or "Aggravated: Handgun").
+
+- id: iucr_fbi_codes
+  title: IUCR and FBI codes
+  text: >-
+    IUCR is the Illinois Uniform Crime Reporting code, a four-character code that determines the
+    crime type and description. The FBI code classifies the crime following the FBI's National
+    Incident-Based Reporting System (NIBRS).
+
+- id: arrest_flag
+  title: What "arrest" means
+  text: >-
+    The arrest flag records whether an arrest was made for the incident, as recorded in the
+    data when it was loaded. Arrest rate = incidents with an arrest / all incidents. It
+    measures police clearance activity, not guilt.
+
+- id: domestic_flag
+  title: What "domestic" means
+  text: >-
+    The domestic flag marks incidents that were domestic-related as defined by the Illinois
+    Domestic Violence Act (for example between family or household members or intimate
+    partners).
+
+- id: homicide_counting
+  title: How homicides are counted
+  text: >-
+    Most records are one per incident, but homicides are recorded once per victim. A single
+    incident with two victims therefore appears as two homicide records.
+
+- id: midnight_artifact
+  title: Why midnight looks like the busiest hour
+  text: >-
+    Incidents whose time is unknown are recorded at exactly 00:00, so hour 0 is strongly
+    inflated. Hour-of-day patterns should mention this instead of reporting a midnight crime
+    peak.
+
+- id: first_of_month_artifact
+  title: Why the 1st of the month looks busier
+  text: >-
+    Incidents with an unknown exact date are often recorded on the 1st of the month, so the 1st
+    shows roughly 9% more crimes than other days. This is a recording artifact.
+
+- id: partial_load_days
+  title: Days with incomplete data
+  text: >-
+    A few days have far fewer records than normal because of incomplete data loads, not real
+    drops in crime: 2026-05-01 (10 records), 2026-06-17 (8) and 2026-06-19 (17), against
+    roughly 600 on a normal day.
+
+- id: case_number_vs_incident
+  title: Incident ID versus case number
+  text: >-
+    Every record has a unique incident ID. Case numbers (police RD numbers) can be shared by
+    more than one incident, so counts always use incidents, not case numbers.
+
+- id: community_areas
+  title: Community areas
+  text: >-
+    Chicago has 77 community areas: official, long-stable statistical areas used for
+    neighbourhood comparisons (for example Lincoln Park, Austin, Hyde Park). Many familiar
+    neighbourhood names (Wicker Park, Wrigleyville, Pilsen) are not community areas; they lie
+    inside one, and the area profiles list them.
+
+- id: wards
+  title: Wards
+  text: >-
+    Wards are Chicago's 50 City Council districts, each represented by an alderperson. Ward
+    boundaries are redrawn after each census (the current map took effect in 2023), so a ward
+    number may not cover the same streets in every year. Ward names in this data list the main
+    neighbourhoods they contain.
+
+- id: police_districts_beats
+  title: Police districts and beats
+  text: >-
+    Police districts are the Chicago Police Department's patrol districts (22 active, plus
+    historical codes), each identified by number and name (for example 1 Central, 11 Harrison).
+    Beats are the smallest police patrol areas; a beat's number starts with its district's
+    number (beat 1113 is in district 11). Districts and community areas do not nest inside
+    each other.
+
+- id: neighbouring_areas
+  title: Neighbouring areas
+  text: >-
+    Two areas of the same kind (community areas, wards or police districts) count as neighbours
+    when their boundaries run together for at least 30 metres, computed from the city's
+    official boundary maps. Areas touching only at a corner are not neighbours.
+
+- id: counts_not_rates
+  title: Counts, not per-capita rates
+  text: >-
+    The database has no population figures, so it gives crime counts, not crime rates.
+    Comparing raw counts favours small or sparsely populated areas, so "safest area" questions
+    should be answered with that caveat rather than a ranking presented as safety.
+
+- id: forecasts
+  title: Crime forecasts
+  text: >-
+    Two machine-learning forecasts are available. One predicts the total number of crimes per
+    day for each community area, ward and police district, running from the latest data date
+    to about a week past today. The other predicts counts per crime type for each area, with a
+    likely range. Forecasts are estimates learned from past patterns, not certainties, and
+    individual small-area days are noisy.

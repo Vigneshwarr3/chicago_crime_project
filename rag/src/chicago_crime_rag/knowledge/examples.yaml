@@ -1,0 +1,338 @@
+# Verified example question -> Cypher pairs for the graph analyst agent.
+#
+# The agent retrieves the few most similar examples (vector search on `question`) and shows
+# them to the LLM as patterns. Every entry is executed against the live graph by
+# `python -m chicago_crime_rag.knowledge.build --verify-examples`; an entry that errors or
+# (unless `allow_empty: true`) returns no rows fails the build.
+#
+# Conventions these examples teach (keep them consistent):
+# - Names are exact and case-sensitive: CommunityArea/District names as stored ("Loop",
+#   "Near North Side", "O'Hare"); CrimeType names are Title Case ("Motor Vehicle Theft").
+#   Wards are matched by number: (:Ward {id: 28}).
+# - Year filters use c.year; date ranges use c.date / Date nodes with date('YYYY-MM-DD').
+# - "Recent"/"last N days" is relative to the LATEST DATA DATE (max Date node), not today:
+#   the source lags ~10 days.
+# - Neighbours: -[:ADJACENT_TO]- (undirected).
+# - Counts only, no population data: never present counts as per-capita rates.
+# - Return named columns; ORDER BY and LIMIT for rankings.
+
+- id: count_area_year
+  question: How many crimes were reported in Lincoln Park in 2023?
+  cypher: |
+    MATCH (c:Crime)-[:IN_COMMUNITY_AREA]->(:CommunityArea {name: 'Lincoln Park'})
+    WHERE c.year = 2023
+    RETURN count(c) AS crimes
+
+- id: count_type_area_year
+  question: How many thefts were there in Austin in 2024?
+  cypher: |
+    MATCH (:CommunityArea {name: 'Austin'})<-[:IN_COMMUNITY_AREA]-(c:Crime)
+          -[:OF_TYPE]->(:CrimeType {name: 'Theft'})
+    WHERE c.year = 2024
+    RETURN count(c) AS thefts
+
+- id: top_areas_for_type
+  question: Which five community areas had the most homicides in 2024?
+  cypher: |
+    MATCH (c:Crime)-[:OF_TYPE]->(:CrimeType {name: 'Homicide'})
+    WHERE c.year = 2024
+    MATCH (c)-[:IN_COMMUNITY_AREA]->(a:CommunityArea)
+    RETURN a.name AS community_area, count(c) AS homicides
+    ORDER BY homicides DESC
+    LIMIT 5
+  notes: Homicides are recorded once per victim, not once per incident.
+
+- id: monthly_trend_type
+  question: Show the monthly trend of motor vehicle thefts across Chicago in 2023.
+  cypher: |
+    MATCH (c:Crime)-[:OF_TYPE]->(:CrimeType {name: 'Motor Vehicle Theft'})
+    WHERE c.year = 2023
+    RETURN c.month AS month, count(c) AS thefts
+    ORDER BY month
+
+- id: compare_two_areas_category_by_year
+  question: Compare violent crime in Englewood and West Englewood by year since 2022.
+  cypher: |
+    MATCH (a:CommunityArea) WHERE a.name IN ['Englewood', 'West Englewood']
+    MATCH (a)<-[:IN_COMMUNITY_AREA]-(c:Crime)
+          -[:OF_TYPE]->(:CrimeType)-[:IN_CATEGORY]->(:CrimeCategory {name: 'Violent'})
+    WHERE c.year >= 2022
+    RETURN a.name AS community_area, c.year AS year, count(c) AS violent_crimes
+    ORDER BY year, community_area
+  notes: The current year is year-to-date only; say so when comparing it with full years.
+
+- id: year_over_year_area
+  question: How much did crime in the Near North Side change from 2023 to 2024?
+  cypher: |
+    MATCH (:CommunityArea {name: 'Near North Side'})<-[:IN_COMMUNITY_AREA]-(c:Crime)
+    WHERE c.year IN [2023, 2024]
+    WITH count(CASE WHEN c.year = 2023 THEN 1 END) AS y2023,
+         count(CASE WHEN c.year = 2024 THEN 1 END) AS y2024
+    RETURN y2023, y2024, round(100.0 * (y2024 - y2023) / y2023, 1) AS pct_change
+
+- id: neighbours_with_counts
+  question: Which community areas border Austin, and how many crimes did each have in 2024?
+  cypher: |
+    MATCH (:CommunityArea {name: 'Austin'})-[:ADJACENT_TO]-(n:CommunityArea)
+    MATCH (n)<-[:IN_COMMUNITY_AREA]-(c:Crime)
+    WHERE c.year = 2024
+    RETURN n.name AS neighbouring_area, count(c) AS crimes
+    ORDER BY crimes DESC
+
+- id: area_vs_neighbours_type
+  question: How does Lincoln Park compare with its neighbouring areas for thefts in 2024?
+  cypher: |
+    MATCH (lp:CommunityArea {name: 'Lincoln Park'})
+    OPTIONAL MATCH (lp)-[:ADJACENT_TO]-(n:CommunityArea)
+    WITH lp, collect(n) AS neighbours
+    UNWIND [lp] + neighbours AS a
+    MATCH (a)<-[:IN_COMMUNITY_AREA]-(c:Crime)-[:OF_TYPE]->(:CrimeType {name: 'Theft'})
+    WHERE c.year = 2024
+    RETURN a.name AS community_area, a = lp AS is_selected_area, count(c) AS thefts
+    ORDER BY thefts DESC
+
+- id: arrest_rate_type
+  question: What was the arrest rate for narcotics crimes in 2024?
+  cypher: |
+    MATCH (c:Crime)-[:OF_TYPE]->(:CrimeType {name: 'Narcotics'})
+    WHERE c.year = 2024
+    WITH count(c) AS crimes, count(CASE WHEN c.arrest THEN 1 END) AS arrests
+    RETURN crimes, arrests, round(100.0 * arrests / crimes, 1) AS arrest_rate_pct
+
+- id: arrest_rate_ranking
+  question: Which crime types had the highest arrest rates in 2025?
+  cypher: |
+    MATCH (c:Crime)-[:OF_TYPE]->(t:CrimeType)
+    WHERE c.year = 2025
+    WITH t.name AS crime_type, count(c) AS crimes, count(CASE WHEN c.arrest THEN 1 END) AS arrests
+    WHERE crimes >= 100
+    RETURN crime_type, crimes, arrests, round(100.0 * arrests / crimes, 1) AS arrest_rate_pct
+    ORDER BY arrest_rate_pct DESC
+    LIMIT 10
+  notes: The minimum of 100 crimes keeps rare types from topping the list at 100%.
+
+- id: hour_of_day_area_type
+  question: At what time of day do robberies happen most in the Loop?
+  cypher: |
+    MATCH (:CommunityArea {name: 'Loop'})<-[:IN_COMMUNITY_AREA]-(c:Crime)
+          -[:OF_TYPE]->(:CrimeType {name: 'Robbery'})
+    RETURN c.hour AS hour, count(c) AS robberies
+    ORDER BY hour
+  notes: Hour 0 is inflated because incidents with an unknown time are recorded at 00:00.
+
+- id: day_of_week_type
+  question: Which days of the week have the most batteries in 2024?
+  cypher: |
+    MATCH (c:Crime)-[:OF_TYPE]->(:CrimeType {name: 'Battery'})
+    WHERE c.year = 2024
+    RETURN c.day_of_week AS day_of_week, count(c) AS batteries
+    ORDER BY batteries DESC
+
+- id: location_types_area_type
+  question: Where do thefts happen most in the Near North Side?
+  cypher: |
+    MATCH (:CommunityArea {name: 'Near North Side'})<-[:IN_COMMUNITY_AREA]-(c:Crime)
+          -[:OF_TYPE]->(:CrimeType {name: 'Theft'})
+    WHERE c.year = 2025
+    RETURN c.location_description AS location, count(c) AS thefts
+    ORDER BY thefts DESC
+    LIMIT 10
+  notes: With no year given, use the latest full year and say which year was used.
+
+- id: ward_domestic
+  question: How many domestic-related batteries were there in Ward 28 in 2023?
+  cypher: |
+    MATCH (:Ward {id: 28})<-[:IN_WARD]-(c:Crime)-[:OF_TYPE]->(:CrimeType {name: 'Battery'})
+    WHERE c.year = 2023 AND c.domestic
+    RETURN count(c) AS domestic_batteries
+
+- id: top_districts_type
+  question: Which police district had the most burglaries in 2025?
+  cypher: |
+    MATCH (c:Crime)-[:OF_TYPE]->(:CrimeType {name: 'Burglary'})
+    WHERE c.year = 2025
+    MATCH (c)-[:IN_DISTRICT]->(d:District)
+    RETURN d.id AS district, d.name AS district_name, count(c) AS burglaries
+    ORDER BY burglaries DESC
+    LIMIT 5
+
+- id: beats_in_district
+  question: Which beats in the Harrison police district had the most crimes in 2025?
+  cypher: |
+    MATCH (b:Beat)-[:PART_OF]->(:District {name: 'Harrison'})
+    MATCH (b)<-[:IN_BEAT]-(c:Crime)
+    WHERE c.year = 2025
+    RETURN b.id AS beat, count(c) AS crimes
+    ORDER BY crimes DESC
+    LIMIT 10
+
+- id: recent_window_by_category
+  question: How many crimes of each category happened in the last 30 days?
+  cypher: |
+    MATCH (d:Date) WITH max(d.date) AS latest
+    MATCH (dd:Date) WHERE dd.date > latest - duration({days: 30})
+    MATCH (dd)<-[:ON_DATE]-(c:Crime)-[:OF_TYPE]->(:CrimeType)-[:IN_CATEGORY]->(cat:CrimeCategory)
+    RETURN cat.name AS category, count(c) AS crimes,
+           latest - duration({days: 29}) AS from_date, latest AS to_date
+    ORDER BY crimes DESC
+  notes: '"Last 30 days" means the 30 days ending at the latest data date, not today.'
+
+- id: top_types_area_year
+  question: What were the most common crime types in Hyde Park in 2025?
+  cypher: |
+    MATCH (:CommunityArea {name: 'Hyde Park'})<-[:IN_COMMUNITY_AREA]-(c:Crime)-[:OF_TYPE]->(t:CrimeType)
+    WHERE c.year = 2025
+    RETURN t.name AS crime_type, count(c) AS crimes
+    ORDER BY crimes DESC
+    LIMIT 5
+
+- id: top_blocks_area
+  question: Which blocks in the Loop had the most reported crimes in 2024?
+  cypher: |
+    MATCH (:CommunityArea {name: 'Loop'})<-[:IN_COMMUNITY_AREA]-(c:Crime)
+    WHERE c.year = 2024
+    RETURN c.block AS block, count(c) AS crimes
+    ORDER BY crimes DESC
+    LIMIT 10
+  notes: Addresses are anonymised to the block (e.g. "001XX W MADISON ST").
+
+- id: weekend_vs_weekday_alias
+  question: Is crime in Wicker Park higher on weekends than on weekdays?
+  cypher: |
+    MATCH (:CommunityArea {name: 'West Town'})<-[:IN_COMMUNITY_AREA]-(c:Crime)-[:ON_DATE]->(d:Date)
+    WHERE c.year = 2025
+    WITH d.is_weekend AS weekend, count(c) AS crimes, count(DISTINCT d) AS days
+    RETURN CASE WHEN weekend THEN 'weekend' ELSE 'weekday' END AS day_type,
+           crimes, days, round(1.0 * crimes / days, 1) AS crimes_per_day
+  notes: >-
+    Wicker Park is a neighbourhood inside the West Town community area (resolve neighbourhood
+    names through the area profiles). Compare per-day averages: there are 5 weekdays to 2
+    weekend days.
+
+- id: category_change_two_years
+  question: How did each crime category change from 2024 to 2025?
+  cypher: |
+    MATCH (c:Crime)-[:OF_TYPE]->(:CrimeType)-[:IN_CATEGORY]->(cat:CrimeCategory)
+    WHERE c.year IN [2024, 2025]
+    WITH cat.name AS category,
+         count(CASE WHEN c.year = 2024 THEN 1 END) AS y2024,
+         count(CASE WHEN c.year = 2025 THEN 1 END) AS y2025
+    RETURN category, y2024, y2025,
+           CASE WHEN y2024 = 0 THEN null ELSE round(100.0 * (y2025 - y2024) / y2024, 1) END AS pct_change
+    ORDER BY y2025 DESC
+
+- id: category_by_district
+  question: How many weapons-related crimes were there in each police district in 2023?
+  cypher: |
+    MATCH (c:Crime)-[:OF_TYPE]->(:CrimeType)-[:IN_CATEGORY]->(:CrimeCategory {name: 'Weapons'})
+    WHERE c.year = 2023
+    MATCH (c)-[:IN_DISTRICT]->(d:District)
+    RETURN d.name AS district, count(c) AS weapons_crimes
+    ORDER BY weapons_crimes DESC
+
+- id: biggest_increase_by_area
+  question: Which community area had the biggest increase in motor vehicle thefts from 2022 to 2023?
+  cypher: |
+    MATCH (c:Crime)-[:OF_TYPE]->(:CrimeType {name: 'Motor Vehicle Theft'})
+    WHERE c.year IN [2022, 2023]
+    MATCH (c)-[:IN_COMMUNITY_AREA]->(a:CommunityArea)
+    WITH a.name AS community_area,
+         count(CASE WHEN c.year = 2022 THEN 1 END) AS y2022,
+         count(CASE WHEN c.year = 2023 THEN 1 END) AS y2023
+    RETURN community_area, y2022, y2023, y2023 - y2022 AS increase
+    ORDER BY increase DESC
+    LIMIT 5
+
+- id: daily_recent
+  question: Show daily crime counts for the most recent two weeks of data.
+  cypher: |
+    MATCH (d:Date) WITH max(d.date) AS latest
+    MATCH (dd:Date) WHERE dd.date > latest - duration({days: 14})
+    OPTIONAL MATCH (dd)<-[:ON_DATE]-(c:Crime)
+    RETURN dd.date AS date, dd.day_of_week AS day_of_week, count(c) AS crimes
+    ORDER BY date
+
+- id: type_in_neighbours
+  question: How many robberies happened in the areas bordering the Loop in 2024?
+  cypher: |
+    MATCH (:CommunityArea {name: 'Loop'})-[:ADJACENT_TO]-(n:CommunityArea)
+    MATCH (n)<-[:IN_COMMUNITY_AREA]-(c:Crime)-[:OF_TYPE]->(:CrimeType {name: 'Robbery'})
+    WHERE c.year = 2024
+    RETURN n.name AS neighbouring_area, count(c) AS robberies
+    ORDER BY robberies DESC
+
+- id: arrest_rate_by_district
+  question: What share of crimes led to an arrest in each police district in 2024?
+  cypher: |
+    MATCH (c:Crime)-[:IN_DISTRICT]->(d:District)
+    WHERE c.year = 2024
+    WITH d.name AS district, count(c) AS crimes, count(CASE WHEN c.arrest THEN 1 END) AS arrests
+    RETURN district, crimes, arrests, round(100.0 * arrests / crimes, 1) AS arrest_rate_pct
+    ORDER BY arrest_rate_pct DESC
+
+- id: ward_monthly
+  question: Show crimes per month in Ward 42 in 2025.
+  cypher: |
+    MATCH (:Ward {id: 42})<-[:IN_WARD]-(c:Crime)
+    WHERE c.year = 2025
+    RETURN c.month AS month, count(c) AS crimes
+    ORDER BY month
+
+- id: descriptions_of_type
+  question: What are the most common kinds of assault reported in 2024?
+  cypher: |
+    MATCH (c:Crime)-[:OF_TYPE]->(:CrimeType {name: 'Assault'})
+    WHERE c.year = 2024
+    RETURN c.description AS description, count(c) AS crimes
+    ORDER BY crimes DESC
+    LIMIT 10
+
+- id: types_in_category
+  question: Which crime types count as violent crime?
+  cypher: |
+    MATCH (t:CrimeType)-[:IN_CATEGORY]->(:CrimeCategory {name: 'Violent'})
+    RETURN t.name AS crime_type
+    ORDER BY crime_type
+
+- id: district_coverage
+  question: Which community areas does the Central police district mainly cover?
+  cypher: |
+    MATCH (:District {name: 'Central'})<-[:IN_DISTRICT]-(c:Crime)-[:IN_COMMUNITY_AREA]->(a:CommunityArea)
+    WITH a.name AS community_area, count(c) AS crimes
+    WITH collect({area: community_area, crimes: crimes}) AS rows, sum(crimes) AS total
+    UNWIND rows AS r
+    WITH r, total WHERE 1.0 * r.crimes / total >= 0.05
+    RETURN r.area AS community_area, r.crimes AS crimes, round(100.0 * r.crimes / total, 1) AS share_pct
+    ORDER BY crimes DESC
+  notes: >-
+    Police districts and community areas don't nest; overlap is measured by where the
+    district's recorded crimes fall.
+
+- id: fewest_crimes_areas
+  question: Which community areas had the fewest crimes in 2025?
+  cypher: |
+    MATCH (a:CommunityArea)<-[:IN_COMMUNITY_AREA]-(c:Crime)
+    WHERE c.year = 2025
+    RETURN a.name AS community_area, count(c) AS crimes
+    ORDER BY crimes ASC
+    LIMIT 5
+  notes: >-
+    These are raw counts, not rates: the database has no population data, so small or
+    sparsely populated areas look "safest". Say so instead of calling an area safe.
+
+- id: year_to_date_comparison
+  question: How does crime so far this year compare with the same period last year?
+  cypher: |
+    MATCH (d:Date) WITH max(d.date) AS latest
+    WITH latest,
+         date({year: latest.year, month: 1, day: 1}) AS ytd_start,
+         date({year: latest.year - 1, month: 1, day: 1}) AS prev_start,
+         latest - duration({years: 1}) AS prev_end
+    MATCH (dd:Date)
+    WHERE (dd.date >= ytd_start AND dd.date <= latest) OR (dd.date >= prev_start AND dd.date <= prev_end)
+    MATCH (dd)<-[:ON_DATE]-(c:Crime)
+    WITH latest, prev_end,
+         count(CASE WHEN dd.date >= ytd_start THEN 1 END) AS this_year,
+         count(CASE WHEN dd.date < ytd_start THEN 1 END) AS last_year
+    RETURN latest AS through_date, prev_end AS last_year_through, this_year, last_year,
+           round(100.0 * (this_year - last_year) / last_year, 1) AS pct_change
